@@ -1,7 +1,9 @@
 #[allow(unused_imports)]
-use progenitor_client::{encode_path, ClientHooks, OperationInfo, RequestBuilderExt};
+use progenitor_client::{
+    encode_path, ClientHooks, OperationInfo, RequestBuilderExt, RequestBuilderQuery,
+};
 #[allow(unused_imports)]
-pub use progenitor_client::{ByteStream, ClientInfo, Error, ResponseValue};
+pub use progenitor_client::{ClientInfo, Error, ResponseValue};
 /// Types used as operation parameters and responses.
 #[allow(clippy::all)]
 pub mod types {
@@ -1496,7 +1498,7 @@ pub mod types {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 ///Client for Oxide Propolis Server API
 ///
 ///API for interacting with the Propolis hypervisor frontend.
@@ -1504,35 +1506,34 @@ pub mod types {
 ///Version: 0.0.1
 pub struct Client {
     pub(crate) baseurl: String,
-    pub(crate) client: reqwest::Client,
+    pub(crate) client: wstd::http::Client,
 }
 
 impl Client {
     /// Create a new client.
     ///
     /// `baseurl` is the base URL provided to the internal
-    /// `reqwest::Client`, and should include a scheme and hostname,
+    /// `wstd::http::Client`, and should include a scheme and hostname,
     /// as well as port and a path stem if applicable.
     pub fn new(baseurl: &str) -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
         let client = {
             let dur = ::std::time::Duration::from_secs(15u64);
-            reqwest::ClientBuilder::new()
-                .connect_timeout(dur)
-                .timeout(dur)
+            let mut client = wstd::http::Client::new();
+            client.set_connect_timeout(dur);
+            client.set_first_byte_timeout(dur);
+            client.set_between_bytes_timeout(dur);
+            client
         };
-        #[cfg(target_arch = "wasm32")]
-        let client = reqwest::ClientBuilder::new();
-        Self::new_with_client(baseurl, client.build().unwrap())
+        Self::new_with_client(baseurl, client)
     }
 
-    /// Construct a new client with an existing `reqwest::Client`,
+    /// Construct a new client with an existing `wstd::http::Client`,
     /// allowing more control over its configuration.
     ///
     /// `baseurl` is the base URL provided to the internal
-    /// `reqwest::Client`, and should include a scheme and hostname,
+    /// `wstd::http::Client`, and should include a scheme and hostname,
     /// as well as port and a path stem if applicable.
-    pub fn new_with_client(baseurl: &str, client: reqwest::Client) -> Self {
+    pub fn new_with_client(baseurl: &str, client: wstd::http::Client) -> Self {
         Self {
             baseurl: baseurl.to_string(),
             client,
@@ -1549,7 +1550,7 @@ impl ClientInfo<()> for Client {
         self.baseurl.as_str()
     }
 
-    fn client(&self) -> &reqwest::Client {
+    fn client(&self) -> &wstd::http::Client {
         &self.client
     }
 
@@ -1565,22 +1566,25 @@ impl Client {
     pub async fn instance_get<'a>(
         &'a self,
     ) -> Result<ResponseValue<types::InstanceGetResponse>, Error<types::Error>> {
+        #[allow(unused_imports)]
+        use wstd::http::request::JsonRequest;
+        #[allow(unused_imports)]
+        use wstd::http::IntoBody;
         let url = format!("{}/instance", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
         #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
+        let mut builder = ::wstd::http::Request::get(url).header(
+            ::http::header::ACCEPT,
+            ::http::header::HeaderValue::from_static("application/json"),
+        );
+        {
+            let header_map = builder.headers_mut().unwrap();
+            header_map.append(
+                ::http::header::HeaderName::from_static("api-version"),
+                ::http::header::HeaderValue::from_static(Self::api_version()),
+            );
+        }
+
+        let mut request = builder.body(::wstd::io::empty())?;
         let info = OperationInfo {
             operation_id: "instance_get",
         };
@@ -1605,23 +1609,25 @@ impl Client {
         &'a self,
         body: &'a types::InstanceEnsureRequest,
     ) -> Result<ResponseValue<types::InstanceEnsureResponse>, Error<types::Error>> {
+        #[allow(unused_imports)]
+        use wstd::http::request::JsonRequest;
+        #[allow(unused_imports)]
+        use wstd::http::IntoBody;
         let url = format!("{}/instance", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
         #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
+        let mut builder = ::wstd::http::Request::put(url).header(
+            ::http::header::ACCEPT,
+            ::http::header::HeaderValue::from_static("application/json"),
+        );
+        {
+            let header_map = builder.headers_mut().unwrap();
+            header_map.append(
+                ::http::header::HeaderName::from_static("api-version"),
+                ::http::header::HeaderValue::from_static(Self::api_version()),
+            );
+        }
+
+        let mut request = builder.json(&body)?;
         let info = OperationInfo {
             operation_id: "instance_ensure",
         };
@@ -1649,27 +1655,30 @@ impl Client {
         id: &'a ::uuid::Uuid,
         snapshot_id: &'a ::uuid::Uuid,
     ) -> Result<ResponseValue<()>, Error<types::Error>> {
+        #[allow(unused_imports)]
+        use wstd::http::request::JsonRequest;
+        #[allow(unused_imports)]
+        use wstd::http::IntoBody;
         let url = format!(
             "{}/instance/disk/{}/snapshot/{}",
             self.baseurl,
             encode_path(&id.to_string()),
             encode_path(&snapshot_id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
         #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
+        let mut builder = ::wstd::http::Request::post(url).header(
+            ::http::header::ACCEPT,
+            ::http::header::HeaderValue::from_static("application/json"),
+        );
+        {
+            let header_map = builder.headers_mut().unwrap();
+            header_map.append(
+                ::http::header::HeaderName::from_static("api-version"),
+                ::http::header::HeaderValue::from_static(Self::api_version()),
+            );
+        }
+
+        let mut request = builder.body(::wstd::io::empty())?;
         let info = OperationInfo {
             operation_id: "instance_issue_crucible_snapshot_request",
         };
@@ -1694,23 +1703,25 @@ impl Client {
         &'a self,
         body: &'a types::InstanceMigrateStatusRequest,
     ) -> Result<ResponseValue<types::InstanceMigrateStatusResponse>, Error<types::Error>> {
+        #[allow(unused_imports)]
+        use wstd::http::request::JsonRequest;
+        #[allow(unused_imports)]
+        use wstd::http::IntoBody;
         let url = format!("{}/instance/migrate/status", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
         #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
+        let mut builder = ::wstd::http::Request::get(url).header(
+            ::http::header::ACCEPT,
+            ::http::header::HeaderValue::from_static("application/json"),
+        );
+        {
+            let header_map = builder.headers_mut().unwrap();
+            header_map.append(
+                ::http::header::HeaderName::from_static("api-version"),
+                ::http::header::HeaderValue::from_static(Self::api_version()),
+            );
+        }
+
+        let mut request = builder.json(&body)?;
         let info = OperationInfo {
             operation_id: "instance_migrate_status",
         };
@@ -1731,31 +1742,23 @@ impl Client {
     }
 
     ///Sends a `GET` request to `/instance/serial`
-    pub async fn instance_serial<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<reqwest::Upgraded>, Error<reqwest::Upgraded>> {
+    pub async fn instance_serial<'a>(&'a self) -> Result<ResponseValue<Vec<u8>>, Error<Vec<u8>>> {
+        #[allow(unused_imports)]
+        use wstd::http::request::JsonRequest;
+        #[allow(unused_imports)]
+        use wstd::http::IntoBody;
         let url = format!("{}/instance/serial", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
         #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .headers(header_map)
-            .header(::reqwest::header::CONNECTION, "Upgrade")
-            .header(::reqwest::header::UPGRADE, "websocket")
-            .header(::reqwest::header::SEC_WEBSOCKET_VERSION, "13")
-            .header(
-                ::reqwest::header::SEC_WEBSOCKET_KEY,
-                ::base64::Engine::encode(
-                    &::base64::engine::general_purpose::STANDARD,
-                    ::rand::random::<[u8; 16]>(),
-                ),
-            )
-            .build()?;
+        let mut builder = ::wstd::http::Request::get(url);
+        {
+            let header_map = builder.headers_mut().unwrap();
+            header_map.append(
+                ::http::header::HeaderName::from_static("api-version"),
+                ::http::header::HeaderValue::from_static(Self::api_version()),
+            );
+        }
+
+        let mut request = builder.body(::wstd::io::empty())?;
         let info = OperationInfo {
             operation_id: "instance_serial",
         };
@@ -1764,9 +1767,10 @@ impl Client {
         self.post(&result, &info).await?;
         let response = result?;
         match response.status().as_u16() {
-            101u16 => ResponseValue::upgrade(response).await,
-            200..=299 => ResponseValue::upgrade(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
+            200..=299 => ResponseValue::raw(response).await,
+            _ => Err(Error::ErrorResponse(
+                ResponseValue::from_response(response).await?,
+            )),
         }
     }
 
@@ -1775,23 +1779,25 @@ impl Client {
         &'a self,
         body: types::InstanceStateRequested,
     ) -> Result<ResponseValue<()>, Error<types::Error>> {
+        #[allow(unused_imports)]
+        use wstd::http::request::JsonRequest;
+        #[allow(unused_imports)]
+        use wstd::http::IntoBody;
         let url = format!("{}/instance/state", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
         #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
+        let mut builder = ::wstd::http::Request::put(url).header(
+            ::http::header::ACCEPT,
+            ::http::header::HeaderValue::from_static("application/json"),
+        );
+        {
+            let header_map = builder.headers_mut().unwrap();
+            header_map.append(
+                ::http::header::HeaderName::from_static("api-version"),
+                ::http::header::HeaderValue::from_static(Self::api_version()),
+            );
+        }
+
+        let mut request = builder.json(&body)?;
         let info = OperationInfo {
             operation_id: "instance_state_put",
         };
@@ -1816,23 +1822,25 @@ impl Client {
         &'a self,
         body: &'a types::InstanceStateMonitorRequest,
     ) -> Result<ResponseValue<types::InstanceStateMonitorResponse>, Error<types::Error>> {
+        #[allow(unused_imports)]
+        use wstd::http::request::JsonRequest;
+        #[allow(unused_imports)]
+        use wstd::http::IntoBody;
         let url = format!("{}/instance/state-monitor", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
         #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
+        let mut builder = ::wstd::http::Request::get(url).header(
+            ::http::header::ACCEPT,
+            ::http::header::HeaderValue::from_static("application/json"),
+        );
+        {
+            let header_map = builder.headers_mut().unwrap();
+            header_map.append(
+                ::http::header::HeaderName::from_static("api-version"),
+                ::http::header::HeaderValue::from_static(Self::api_version()),
+            );
+        }
+
+        let mut request = builder.json(&body)?;
         let info = OperationInfo {
             operation_id: "instance_state_monitor",
         };

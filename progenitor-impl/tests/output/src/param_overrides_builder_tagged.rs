@@ -1,7 +1,9 @@
 #[allow(unused_imports)]
-use progenitor_client::{encode_path, ClientHooks, OperationInfo, RequestBuilderExt};
+use progenitor_client::{
+    encode_path, ClientHooks, OperationInfo, RequestBuilderExt, RequestBuilderQuery,
+};
 #[allow(unused_imports)]
-pub use progenitor_client::{ByteStream, ClientInfo, Error, ResponseValue};
+pub use progenitor_client::{ClientInfo, Error, ResponseValue};
 /// Types used as operation parameters and responses.
 #[allow(clippy::all)]
 pub mod types {
@@ -36,7 +38,7 @@ pub mod types {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 ///Client for Parameter override test
 ///
 ///Minimal API for testing parameter overrides
@@ -44,35 +46,34 @@ pub mod types {
 ///Version: v1
 pub struct Client {
     pub(crate) baseurl: String,
-    pub(crate) client: reqwest::Client,
+    pub(crate) client: wstd::http::Client,
 }
 
 impl Client {
     /// Create a new client.
     ///
     /// `baseurl` is the base URL provided to the internal
-    /// `reqwest::Client`, and should include a scheme and hostname,
+    /// `wstd::http::Client`, and should include a scheme and hostname,
     /// as well as port and a path stem if applicable.
     pub fn new(baseurl: &str) -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
         let client = {
             let dur = ::std::time::Duration::from_secs(15u64);
-            reqwest::ClientBuilder::new()
-                .connect_timeout(dur)
-                .timeout(dur)
+            let mut client = wstd::http::Client::new();
+            client.set_connect_timeout(dur);
+            client.set_first_byte_timeout(dur);
+            client.set_between_bytes_timeout(dur);
+            client
         };
-        #[cfg(target_arch = "wasm32")]
-        let client = reqwest::ClientBuilder::new();
-        Self::new_with_client(baseurl, client.build().unwrap())
+        Self::new_with_client(baseurl, client)
     }
 
-    /// Construct a new client with an existing `reqwest::Client`,
+    /// Construct a new client with an existing `wstd::http::Client`,
     /// allowing more control over its configuration.
     ///
     /// `baseurl` is the base URL provided to the internal
-    /// `reqwest::Client`, and should include a scheme and hostname,
+    /// `wstd::http::Client`, and should include a scheme and hostname,
     /// as well as port and a path stem if applicable.
-    pub fn new_with_client(baseurl: &str, client: reqwest::Client) -> Self {
+    pub fn new_with_client(baseurl: &str, client: wstd::http::Client) -> Self {
         Self {
             baseurl: baseurl.to_string(),
             client,
@@ -89,7 +90,7 @@ impl ClientInfo<()> for Client {
         self.baseurl.as_str()
     }
 
-    fn client(&self) -> &reqwest::Client {
+    fn client(&self) -> &wstd::http::Client {
         &self.client
     }
 
@@ -127,8 +128,8 @@ pub mod builder {
     use super::types;
     #[allow(unused_imports)]
     use super::{
-        encode_path, ByteStream, ClientHooks, ClientInfo, Error, OperationInfo, RequestBuilderExt,
-        ResponseValue,
+        encode_path, ClientHooks, ClientInfo, Error, OperationInfo, RequestBuilderExt,
+        RequestBuilderQuery, ResponseValue,
     };
     ///Builder for [`Client::key_get`]
     ///
@@ -179,23 +180,26 @@ pub mod builder {
             } = self;
             let key = key.map_err(Error::InvalidRequest)?;
             let unique_key = unique_key.map_err(Error::InvalidRequest)?;
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
             let url = format!("{}/key", client.baseurl,);
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
             #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .get(url)
+            let mut builder = ::wstd::http::Request::get(url)
                 .query(&progenitor_client::QueryParam::new("key", &key))
                 .query(&progenitor_client::QueryParam::new(
                     "uniqueKey",
                     &unique_key,
-                ))
-                .headers(header_map)
-                .build()?;
+                ));
+            {
+                let header_map = builder.headers_mut().unwrap();
+                header_map.append(
+                    ::http::header::HeaderName::from_static("api-version"),
+                    ::http::header::HeaderValue::from_static(super::Client::api_version()),
+                );
+            }
+            let mut request = builder.body(::wstd::io::empty())?;
             let info = OperationInfo {
                 operation_id: "key_get",
             };

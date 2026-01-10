@@ -217,11 +217,11 @@ struct Dependencies {
     percent_encoding: &'static str,
     rand: &'static str,
     regress: &'static str,
-    reqwest: &'static str,
     serde: &'static str,
     serde_json: &'static str,
     serde_urlencoded: &'static str,
     uuid: &'static str,
+    wstd: &'static str,
 }
 
 static DEPENDENCIES: Dependencies = Dependencies {
@@ -232,20 +232,23 @@ static DEPENDENCIES: Dependencies = Dependencies {
     percent_encoding: "2.3",
     rand: "0.8",
     regress: "0.10",
-    reqwest: "0.12",
     serde: "1.0",
     serde_json: "1.0",
     serde_urlencoded: "0.7",
     uuid: "1.0",
+    wstd: "=0.5.4",
 };
 
 pub fn dependencies(builder: Generator, include_client: bool) -> Vec<String> {
     let mut deps = vec![
         format!("bytes = \"{}\"", DEPENDENCIES.bytes),
         format!("futures-core = \"{}\"", DEPENDENCIES.futures),
-        format!("reqwest = {{ version = \"{}\", default-features=false, features = [\"json\", \"stream\"] }}", DEPENDENCIES.reqwest),
-        format!("serde = {{ version = \"{}\", features = [\"derive\"] }}", DEPENDENCIES.serde),
+        format!(
+            "serde = {{ version = \"{}\", features = [\"derive\"] }}",
+            DEPENDENCIES.serde
+        ),
         format!("serde_urlencoded = \"{}\"", DEPENDENCIES.serde_urlencoded),
+        format!("wstd = {{ version = \"{}\" }}", DEPENDENCIES.wstd),
     ];
 
     let type_space = builder.get_type_space();

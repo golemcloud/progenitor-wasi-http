@@ -1,3 +1,14 @@
+# Progenitor WASI HTTP
+
+This is a fork of [Progenitor](https://github.com/oxidecomputer/progenitor), replacing the originally used HTTP client
+(`reqwest`) with `wstd::http`, making the generated OpenAPI clients usable in WASM environments providing WASI-HTTP host. 
+
+Limitations and differences:
+- No websocket upgrade support
+- No streaming
+- Raw body parameters are forced to be BoundedBody<Vec<u8>>, not arbitrary B implementing IntoBody
+- Needs the `http` and `wstd` crates added as dependency 
+
 # Progenitor
 
 Progenitor is a Rust crate for generating opinionated clients from API

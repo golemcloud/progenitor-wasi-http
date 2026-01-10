@@ -13,7 +13,7 @@ use propolis_client::Client;
 
 pub fn _ignore() {
     let _ = async {
-        let _upgraded: reqwest::Upgraded = Client::new("")
+        let _upgraded: Vec<u8> = Client::new("") // NOTE: no support for ws upgrade
             .instance_serial()
             .send()
             .await

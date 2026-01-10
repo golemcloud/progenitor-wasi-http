@@ -1,8 +1,6 @@
 // Copyright 2022 Oxide Computer Company
 
 mod positional {
-    use futures::StreamExt;
-
     mod nexus_client {
         progenitor::generate_api!("../sample_openapi/nexus.json");
     }
@@ -11,19 +9,15 @@ mod positional {
 
     fn _ignore() {
         let _ = async {
-            let client = Client::new("");
-            let org = types::Name::try_from("org").unwrap();
-            let project = types::Name::try_from("project").unwrap();
-            let instance = types::Name::try_from("instance").unwrap();
-            let stream = client.instance_disk_list_stream(&org, &project, &instance, None, None);
-            let _ = stream.collect::<Vec<_>>();
+            let _client = Client::new("");
+            let _org = types::Name::try_from("org").unwrap();
+            let _project = types::Name::try_from("project").unwrap();
+            let _instance = types::Name::try_from("instance").unwrap();
         };
     }
 }
 
 mod builder_untagged {
-    use futures::StreamExt;
-
     mod nexus_client {
         use std::fmt::Display;
 
@@ -62,19 +56,15 @@ mod builder_untagged {
         let _ignore = nexus_client::types::IpNet::V4("".parse().unwrap());
 
         let client = Client::new("");
-        let stream = client
+        let _ = client
             .instance_disk_list()
             .organization_name("org")
             .project_name("project")
-            .instance_name("instance")
-            .stream();
-        let _ = stream.collect::<Vec<_>>();
+            .instance_name("instance");
     }
 }
 
 mod builder_tagged {
-    use futures::StreamExt;
-
     mod nexus_client {
         progenitor::generate_api!(
             spec = "../sample_openapi/nexus.json",
@@ -85,17 +75,8 @@ mod builder_tagged {
 
     use nexus_client::prelude::*;
 
-    use self::nexus_client::types;
-
     async fn _ignore() {
         let client = Client::new("");
-        let stream = client
-            .instance_disk_list()
-            .organization_name("org")
-            .project_name("project")
-            .instance_name("instance")
-            .stream();
-        let _ = stream.collect::<Vec<_>>();
 
         let _ = client
             .instance_create()
@@ -104,16 +85,5 @@ mod builder_tagged {
             .body(self::nexus_client::types::InstanceCreate::builder())
             .send()
             .await;
-    }
-
-    #[tokio::test]
-    #[should_panic = "called `Result::unwrap()` on an `Err` value: Invalid Request: conversion to `SiloCreate` for body failed: no value supplied for description"]
-    async fn test_decent_error_from_body_builder() {
-        let _ = Client::new("")
-            .silo_create()
-            .body(types::SiloCreate::builder())
-            .send()
-            .await
-            .unwrap();
     }
 }

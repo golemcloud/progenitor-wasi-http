@@ -250,7 +250,7 @@ impl GenerationSettings {
         self
     }
 
-    /// Set the underlying reqwest client's timeout
+    /// Set the underlying wstd http client's timeout
     pub fn with_timeout(&mut self, timeout: u64) -> &mut Self {
         self.timeout = Some(timeout);
         self
@@ -423,7 +423,6 @@ impl Generator {
             // Re-export types that are used by the public interface of Client.
             #[allow(unused_imports)]
             pub use progenitor_client::{
-                ByteStream,
                 ClientInfo,
                 Error,
                 ResponseValue,
@@ -434,6 +433,7 @@ impl Generator {
                 ClientHooks,
                 OperationInfo,
                 RequestBuilderExt,
+                RequestBuilderQuery
             };
 
             /// Types used as operation parameters and responses.
@@ -442,11 +442,11 @@ impl Generator {
                 #types
             }
 
-            #[derive(Clone, Debug)]
+            #[derive(Debug)]
             #[doc = #client_docstring]
             pub struct Client {
                 pub(crate) baseurl: String,
-                pub(crate) client: reqwest::Client,
+                pub(crate) client: wstd::http::Client,
                 #inner_property
             }
 
@@ -454,36 +454,34 @@ impl Generator {
                 /// Create a new client.
                 ///
                 /// `baseurl` is the base URL provided to the internal
-                /// `reqwest::Client`, and should include a scheme and hostname,
+                /// `wstd::http::Client`, and should include a scheme and hostname,
                 /// as well as port and a path stem if applicable.
                 pub fn new(
                     baseurl: &str,
                     #inner_parameter
                 ) -> Self {
-                    #[cfg(not(target_arch = "wasm32"))]
                     let client = {
                         let dur = ::std::time::Duration::from_secs(#client_timeout);
 
-                        reqwest::ClientBuilder::new()
-                            .connect_timeout(dur)
-                            .timeout(dur)
+                        let mut client = wstd::http::Client::new();
+                        client.set_connect_timeout(dur);
+                        client.set_first_byte_timeout(dur);
+                        client.set_between_bytes_timeout(dur);
+                        client
                     };
 
-                    #[cfg(target_arch = "wasm32")]
-                    let client = reqwest::ClientBuilder::new();
-
-                    Self::new_with_client(baseurl, client.build().unwrap(), #inner_value)
+                    Self::new_with_client(baseurl, client, #inner_value)
                 }
 
-                /// Construct a new client with an existing `reqwest::Client`,
+                /// Construct a new client with an existing `wstd::http::Client`,
                 /// allowing more control over its configuration.
                 ///
                 /// `baseurl` is the base URL provided to the internal
-                /// `reqwest::Client`, and should include a scheme and hostname,
+                /// `wstd::http::Client`, and should include a scheme and hostname,
                 /// as well as port and a path stem if applicable.
                 pub fn new_with_client(
                     baseurl: &str,
-                    client: reqwest::Client,
+                    client: wstd::http::Client,
                     #inner_parameter
                 ) -> Self {
                     Self {
@@ -503,7 +501,7 @@ impl Generator {
                     self.baseurl.as_str()
                 }
 
-                fn client(&self) -> &reqwest::Client {
+                fn client(&self) -> &wstd::http::Client {
                     &self.client
                 }
 
@@ -576,12 +574,12 @@ impl Generator {
                 #[allow(unused_imports)]
                 use super::{
                     encode_path,
-                    ByteStream,
                     ClientInfo,
                     ClientHooks,
                     Error,
                     OperationInfo,
                     RequestBuilderExt,
+                    RequestBuilderQuery,
                     ResponseValue,
                 };
 
@@ -624,12 +622,12 @@ impl Generator {
                 #[allow(unused_imports)]
                 use super::{
                     encode_path,
-                    ByteStream,
                     ClientInfo,
                     ClientHooks,
                     Error,
                     OperationInfo,
                     RequestBuilderExt,
+                    RequestBuilderQuery,
                     ResponseValue,
                 };
 

@@ -8,13 +8,13 @@ use std::{
 
 use openapiv3::{Components, Parameter, ReferenceOr, Response, StatusCode};
 use proc_macro2::TokenStream;
-use quote::{format_ident, quote, ToTokens};
+use quote::{format_ident, quote};
 use typify::{TypeId, TypeSpace};
 
 use crate::{
     template::PathTemplate,
     util::{items, parameter_map, sanitize, unique_ident_from, Case},
-    Error, Generator, Result, TagStyle,
+    Error, Generator, InterfaceStyle, Result, TagStyle,
 };
 use crate::{to_schema::ToSchema, util::ReferenceOrExt};
 
@@ -29,7 +29,6 @@ pub(crate) struct OperationMethod {
     pub params: Vec<OperationParameter>,
     pub responses: Vec<OperationResponse>,
     pub dropshot_paginated: Option<DropshotPagination>,
-    dropshot_websocket: bool,
 }
 
 pub enum HttpMethod {
@@ -88,6 +87,7 @@ struct BuilderImpl {
 }
 
 pub struct DropshotPagination {
+    #[allow(dead_code)]
     pub item: TypeId,
     pub first_page_params: Vec<String>,
 }
@@ -259,7 +259,6 @@ pub(crate) enum OperationResponseKind {
     Type(TypeId),
     None,
     Raw,
-    Upgrade,
 }
 
 impl OperationResponseKind {
@@ -273,10 +272,7 @@ impl OperationResponseKind {
                 quote! { () }
             }
             OperationResponseKind::Raw => {
-                quote! { ByteStream }
-            }
-            OperationResponseKind::Upgrade => {
-                quote! { reqwest::Upgraded }
+                quote! { Vec<u8> }
             }
         }
     }
@@ -404,11 +400,6 @@ impl Generator {
             })
             .collect::<Result<Vec<_>>>()?;
 
-        let dropshot_websocket = operation.extensions.get("x-dropshot-websocket").is_some();
-        if dropshot_websocket {
-            self.uses_websockets = true;
-        }
-
         if let Some(body_param) = self.get_body_param(operation, components)? {
             params.push(body_param);
         }
@@ -472,8 +463,6 @@ impl Generator {
                         };
 
                         OperationResponseKind::Type(typ)
-                    } else if dropshot_websocket {
-                        OperationResponseKind::Upgrade
                     } else if response.content.first().is_some() {
                         OperationResponseKind::Raw
                     } else {
@@ -516,23 +505,7 @@ impl Generator {
             });
         }
 
-        // Must accept HTTP 101 Switching Protocols
-        if dropshot_websocket {
-            responses.push(OperationResponse {
-                status_code: OperationResponseStatus::Code(101),
-                typ: OperationResponseKind::Upgrade,
-                description: None,
-            })
-        }
-
         let dropshot_paginated = self.dropshot_pagination_data(operation, &params, &responses);
-
-        if dropshot_websocket && dropshot_paginated.is_some() {
-            return Err(Error::InvalidExtension(format!(
-                "conflicting extensions in {:?}",
-                operation_id
-            )));
-        }
 
         Ok(OperationMethod {
             operation_id: sanitize(operation_id, Case::Snake),
@@ -544,7 +517,6 @@ impl Generator {
             params,
             responses,
             dropshot_paginated,
-            dropshot_websocket,
         })
     }
 
@@ -598,7 +570,7 @@ impl Generator {
         });
 
         let bounds = if raw_body_param {
-            quote! { <'a, B: Into<reqwest::Body> > }
+            quote! { <'a, B: wstd::http::body::IntoBody<IntoBody = wstd::http::body::BoundedBody<Vec<u8>>> > }
         } else {
             quote! { <'a> }
         };
@@ -624,137 +596,8 @@ impl Generator {
             }
         };
 
-        let stream_impl = method.dropshot_paginated.as_ref().map(|page_data| {
-            // We're now using futures.
-            self.uses_futures = true;
-
-            let stream_id = format_ident!("{}_stream", method.operation_id);
-
-            // The parameters are the same as those to the paged method, but
-            // without "page_token"
-            let stream_params = method
-                .params
-                .iter()
-                .zip(params)
-                .filter_map(|(param, stream)| {
-                    if param.name.as_str() == "page_token" {
-                        None
-                    } else {
-                        Some(stream)
-                    }
-                });
-
-            // The values passed to get the first page are the inputs to the
-            // stream method with "None" for the page_token.
-            let first_params = method.params.iter().map(|param| {
-                if param.api_name.as_str() == "page_token" {
-                    // The page_token is None when getting the first page.
-                    quote! { None }
-                } else {
-                    // All other parameters are passed through directly.
-                    format_ident!("{}", param.name).to_token_stream()
-                }
-            });
-
-            // The values passed to get subsequent pages are...
-            // - the state variable for the page_token
-            // - None for all other query parameters
-            // - The initial inputs for non-query parameters
-            let step_params = method.params.iter().map(|param| {
-                if param.api_name.as_str() == "page_token" {
-                    quote! { state.as_deref() }
-                } else if param.api_name.as_str() != "limit"
-                    && matches!(param.kind, OperationParameterKind::Query(_))
-                {
-                    // Query parameters (other than "page_token" and "limit")
-                    // are None; having page_token as Some(_) is mutually
-                    // exclusive with other query parameters.
-                    quote! { None }
-                } else {
-                    // Non-query parameters are passed in; this is necessary
-                    // e.g. to specify the right path. (We don't really expect
-                    // to see a body parameter here, but we pass it through
-                    // regardless.)
-                    format_ident!("{}", param.name).to_token_stream()
-                }
-            });
-
-            // The item type that we've saved (by picking apart the original
-            // function's return type) will be the Item type parameter for the
-            // Stream type we return.
-            let item = self.type_space.get_type(&page_data.item).unwrap();
-            let item_type = item.ident();
-
-            let doc_comment = make_stream_doc_comment(method);
-
-            quote! {
-                #[doc = #doc_comment]
-                pub fn #stream_id #bounds (
-                    &'a self,
-                    #(#stream_params),*
-                ) -> impl futures::Stream<Item = Result<
-                    #item_type,
-                    Error<#error_type>,
-                >> + Unpin + 'a {
-                    use futures::StreamExt;
-                    use futures::TryFutureExt;
-                    use futures::TryStreamExt;
-
-                    // Execute the operation with the basic parameters
-                    // (omitting page_token) to get the first page.
-                    self.#operation_id( #(#first_params,)* )
-                        .map_ok(move |page| {
-                            let page = page.into_inner();
-
-                            // Create a stream from the items of the first page.
-                            let first =
-                                futures::stream::iter(page.items).map(Ok);
-
-                            // We unfold subsequent pages using page.next_page
-                            // as the seed value. Each iteration returns its
-                            // items and the next page token.
-                            let rest = futures::stream::try_unfold(
-                                page.next_page,
-                                move |state| async move {
-                                    if state.is_none() {
-                                        // The page_token was None so we've
-                                        // reached the end.
-                                        Ok(None)
-                                    } else {
-                                        // Get the next page; here we set all
-                                        // query parameters to None (except for
-                                        // the page_token), and all other
-                                        // parameters as specified at the start
-                                        // of this method.
-                                        self.#operation_id(
-                                            #(#step_params,)*
-                                        )
-                                        .map_ok(|page| {
-                                            let page = page.into_inner();
-                                            Some((
-                                                futures::stream::iter(
-                                                    page.items
-                                                ).map(Ok),
-                                                page.next_page,
-                                            ))
-                                        })
-                                        .await
-                                    }
-                                },
-                            )
-                            .try_flatten();
-
-                            first.chain(rest)
-                        })
-                        .try_flatten_stream()
-                        .boxed()
-                }
-            }
-        });
-
         let all = quote! {
             #method_impl
-            #stream_impl
         };
 
         Ok(all)
@@ -779,6 +622,7 @@ impl Generator {
         // Generate a unique Ident for internal variables
         let url_ident = unique_ident_from("url", &param_names);
         let request_ident = unique_ident_from("request", &param_names);
+        let builder_ident = unique_ident_from("builder", &param_names);
         let response_ident = unique_ident_from("response", &param_names);
         let result_ident = unique_ident_from("result", &param_names);
 
@@ -828,36 +672,13 @@ impl Generator {
             })
             .collect::<Vec<_>>();
 
-        let headers_size = headers.len() + 1;
         let headers_build = quote! {
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(#headers_size);
             header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(#client_type::api_version()),
+                ::http::header::HeaderName::from_static("api-version"),
+                ::http::header::HeaderValue::from_static(#client_type::api_version()),
             );
 
             #(#headers)*
-        };
-
-        let headers_use = quote! {
-            .headers(header_map)
-        };
-
-        let websock_hdrs = if method.dropshot_websocket {
-            quote! {
-                .header(::reqwest::header::CONNECTION, "Upgrade")
-                .header(::reqwest::header::UPGRADE, "websocket")
-                .header(::reqwest::header::SEC_WEBSOCKET_VERSION, "13")
-                .header(
-                    ::reqwest::header::SEC_WEBSOCKET_KEY,
-                    ::base64::Engine::encode(
-                        &::base64::engine::general_purpose::STANDARD,
-                        ::rand::random::<[u8; 16]>(),
-                    )
-                )
-            }
-        } else {
-            quote! {}
         };
 
         // Generate the path rename map; then use it to generate code for
@@ -877,38 +698,66 @@ impl Generator {
         };
 
         // Generate code to handle the body param.
-        let body_func = method.params.iter().filter_map(|param| {
+        let body_funcs = method.params.iter().filter_map(|param| {
             match (&param.kind, &param.typ) {
                 (
                     OperationParameterKind::Body(BodyContentType::OctetStream),
                     OperationParameterType::RawBody,
-                ) => Some(quote! {
-                    // Set the content type (this is handled by helper
-                    // functions for other MIME types).
-                    .header(
-                        ::reqwest::header::CONTENT_TYPE,
-                        ::reqwest::header::HeaderValue::from_static("application/octet-stream"),
-                    )
-                    .body(body)
-                }),
+                ) => {
+                    if self.settings.interface == InterfaceStyle::Builder {
+                        Some(quote! {
+                            // Set the content type (this is handled by helper
+                            // functions for other MIME types).
+                            .header(
+                                ::http::header::CONTENT_TYPE,
+                                ::http::header::HeaderValue::from_static("application/octet-stream"),
+                            )
+                            .body(body)?
+                        })
+                    } else {
+                        Some(quote! {
+                            // Set the content type (this is handled by helper
+                            // functions for other MIME types).
+                            .header(
+                                ::http::header::CONTENT_TYPE,
+                                ::http::header::HeaderValue::from_static("application/octet-stream"),
+                            )
+                            .body(body.into_body())?
+                        })
+                    }
+                }
                 (
                     OperationParameterKind::Body(BodyContentType::Text(mime_type)),
                     OperationParameterType::RawBody,
-                ) => Some(quote! {
-                    // Set the content type (this is handled by helper
-                    // functions for other MIME types).
-                    .header(
-                        ::reqwest::header::CONTENT_TYPE,
-                        ::reqwest::header::HeaderValue::from_static(#mime_type),
-                    )
-                    .body(body)
-                }),
+                ) => {
+                    if self.settings.interface == InterfaceStyle::Builder {
+                        Some(quote! {
+                            // Set the content type (this is handled by helper
+                            // functions for other MIME types).
+                            .header(
+                                ::http::header::CONTENT_TYPE,
+                                ::http::header::HeaderValue::from_static(#mime_type),
+                            )
+                            .body(body)?
+                        })
+                    } else {
+                        Some(quote! {
+                            // Set the content type (this is handled by helper
+                            // functions for other MIME types).
+                            .header(
+                                ::http::header::CONTENT_TYPE,
+                                ::http::header::HeaderValue::from_static(#mime_type),
+                            )
+                            .body(body.into_body())?
+                        })
+                    }
+                }
                 (
                     OperationParameterKind::Body(BodyContentType::Json),
                     OperationParameterType::Type(_),
                 ) => Some(quote! {
                     // Serialization errors are deferred.
-                    .json(&body)
+                    .json(&body)?
                 }),
                 (
                     OperationParameterKind::Body(BodyContentType::FormUrlencoded),
@@ -925,7 +774,11 @@ impl Generator {
             }
         });
         // ... and there can be at most one body.
-        assert!(body_func.clone().count() <= 1);
+        assert!(body_funcs.clone().count() <= 1);
+
+        let body_func = body_funcs.into_iter().next().unwrap_or(quote! {
+            .body(::wstd::io::empty())?
+        });
 
         let (success_response_items, response_type) =
             self.extract_responses(method, OperationResponseStatus::is_success_or_default);
@@ -951,12 +804,7 @@ impl Generator {
                 }
                 OperationResponseKind::Raw => {
                     quote! {
-                        Ok(ResponseValue::stream(#response_ident))
-                    }
-                }
-                OperationResponseKind::Upgrade => {
-                    quote! {
-                        ResponseValue::upgrade(#response_ident).await
+                        ResponseValue::raw(#response_ident).await
                     }
                 }
             };
@@ -1003,18 +851,8 @@ impl Generator {
                 OperationResponseKind::Raw => {
                     quote! {
                         Err(Error::ErrorResponse(
-                            ResponseValue::stream(#response_ident)
+                            ResponseValue::from_response(#response_ident).await?
                         ))
-                    }
-                }
-                OperationResponseKind::Upgrade => {
-                    if response.status_code == OperationResponseStatus::Default {
-                        return quote! {}; // catch-all handled below
-                    } else {
-                        todo!(
-                            "non-default error response handling for \
-                                upgrade requests is not yet implemented"
-                        );
                     }
                 }
             };
@@ -1030,8 +868,8 @@ impl Generator {
         .then(|| {
             quote! {
                     .header(
-                        ::reqwest::header::ACCEPT,
-                        ::reqwest::header::HeaderValue::from_static(
+                        ::http::header::ACCEPT,
+                        ::http::header::HeaderValue::from_static(
                             "application/json",
                         ),
                     )
@@ -1086,19 +924,26 @@ impl Generator {
         let method_func = format_ident!("{}", method.method.as_str());
 
         let body_impl = quote! {
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
+
             #url_path
 
-            #headers_build
-
             #[allow(unused_mut)]
-            let mut #request_ident = #client_value.client
-                . #method_func (#url_ident)
+            let mut #builder_ident = ::wstd::http::Request::
+                #method_func (#url_ident)
                 #accept_header
-                #(#body_func)*
-                #( .query(#query_params) )*
-                #headers_use
-                #websock_hdrs
-                .build()?;
+                #( .query(#query_params) )*;
+
+            {
+                let header_map = #builder_ident.headers_mut().unwrap();
+                #headers_build
+            }
+            let mut #request_ident =
+                #builder_ident
+                #body_func;
 
             let info = OperationInfo {
                 operation_id: #operation_id,
@@ -1456,12 +1301,12 @@ impl Generator {
 
                 OperationParameterType::RawBody => {
                     cloneable = false;
-                    Ok(quote! { Result<reqwest::Body, String> })
+                    Ok(quote! { Result<wstd::http::body::BoundedBody<Vec<u8>>, String> })
                 }
             })
             .collect::<Result<Vec<_>>>()?;
 
-        // Generate the default value value for each parameter. For optional
+        // Generate the default value for each parameter. For optional
         // parameters it's just `Ok(None)`. For builders it's
         // `Ok(Default::default())`. For required, non-builders it's an Err(_)
         // that indicates which field isn't initialized.
@@ -1614,15 +1459,10 @@ impl Generator {
 
                     OperationParameterType::RawBody => match param.kind {
                         OperationParameterKind::Body(BodyContentType::OctetStream) => {
-                            let err_msg =
-                                format!("conversion to `reqwest::Body` for {} failed", param.name,);
-
                             Ok(quote! {
-                                pub fn #param_name<B>(mut self, value: B) -> Self
-                                    where B: std::convert::TryInto<reqwest::Body>
+                                pub fn #param_name<B: wstd::http::body::IntoBody<IntoBody = wstd::http::body::BoundedBody<Vec<u8>>>>(mut self, value: B) -> Self
                                 {
-                                    self.#param_name = value.try_into()
-                                        .map_err(|_| #err_msg.to_string());
+                                    self.#param_name = Ok(value.into_body());
                                     self
                                 }
                             })
@@ -1635,10 +1475,12 @@ impl Generator {
                                 pub fn #param_name<V>(mut self, value: V) -> Self
                                     where V: std::convert::TryInto<String>
                                 {
+                                    use wstd::http::IntoBody;
+
                                     self.#param_name = value
                                         .try_into()
                                         .map_err(|_| #err_msg.to_string())
-                                        .map(|v| v.into());
+                                        .map(|v| v.into_body());
                                     self
                                 }
                             })
@@ -1694,107 +1536,6 @@ impl Generator {
                 #body
             }
         };
-
-        let stream_impl = method.dropshot_paginated.as_ref().map(|page_data| {
-            // We're now using futures.
-            self.uses_futures = true;
-
-            let step_params = method.params.iter().filter_map(|param| {
-                if param.api_name.as_str() != "limit"
-                    && matches!(param.kind, OperationParameterKind::Query(_))
-                {
-                    // Query parameters (other than "limit") are None; having
-                    // page_token as Some(_), as we will during the loop below,
-                    // is mutually exclusive with other query parameters.
-                    let name = format_ident!("{}", param.name);
-                    Some(quote! {
-                        #name: Ok(None)
-                    })
-                } else {
-                    None
-                }
-            });
-
-            // The item type that we've saved (by picking apart the original
-            // function's return type) will be the Item type parameter for the
-            // Stream impl we return.
-            let item = self.type_space.get_type(&page_data.item).unwrap();
-            let item_type = item.ident();
-
-            let stream_doc = format!(
-                "Streams `{}` requests to `{}`",
-                method.method.as_str().to_ascii_uppercase(),
-                method.path.to_string(),
-            );
-
-            quote! {
-                #[doc = #stream_doc]
-                pub fn stream(self) -> impl futures::Stream<Item = Result<
-                    #item_type,
-                    Error<#error>,
-                >> + Unpin + 'a {
-                    use ::futures::StreamExt;
-                    use ::futures::TryFutureExt;
-                    use ::futures::TryStreamExt;
-
-                    // This is the builder template we'll use for iterative
-                    // steps past the first; it has all query params set to
-                    // None (the step will fill in page_token).
-                    let next = Self {
-                        #( #step_params, )*
-                        ..self.clone()
-                    };
-
-                    self.send()
-                        .map_ok(move |page| {
-                            let page = page.into_inner();
-
-                            // Create a stream from the first page of items.
-                            let first =
-                                futures::stream::iter(page.items).map(Ok);
-
-                            // We unfold subsequent pages using page.next_page
-                            // as the seed value. Each iteration returns its
-                            // items and the new state which is a tuple of the
-                            // next page token and the Self template.
-                            let rest = futures::stream::try_unfold(
-                                (page.next_page, next),
-                                |(next_page, next)| async {
-                                    if next_page.is_none() {
-                                        // The page_token was None so we've
-                                        // reached the end.
-                                        Ok(None)
-                                    } else {
-                                        // Get the next page using the next
-                                        // template (with query parameters set
-                                        // to None), overriding page_token.
-                                        Self {
-                                            page_token: Ok(next_page),
-                                            ..next.clone()
-                                        }
-                                        .send()
-                                        .map_ok(|page| {
-                                            let page = page.into_inner();
-                                            Some((
-                                                futures::stream::iter(
-                                                    page.items
-                                                ).map(Ok),
-                                                (page.next_page, next),
-                                            ))
-                                        })
-                                        .await
-                                    }
-                                },
-                            )
-                            .try_flatten();
-
-                            first.chain(rest)
-                        })
-                        .try_flatten_stream()
-                        .boxed()
-                }
-            }
-        });
 
         let mut derives = vec![quote! { Debug }];
         if cloneable {
@@ -1874,7 +1615,6 @@ impl Generator {
 
                 #( #param_impls )*
                 #send_impl
-                #stream_impl
             }
         })
     }
@@ -2186,50 +1926,6 @@ fn make_doc_comment(method: &OperationMethod) -> String {
     {
         buf.push_str("Arguments:\n");
         for param in &method.params {
-            buf.push_str(&format!("- `{}`", param.name));
-            if let Some(description) = &param.description {
-                buf.push_str(": ");
-                buf.push_str(description);
-            }
-            buf.push('\n');
-        }
-    }
-
-    buf
-}
-
-fn make_stream_doc_comment(method: &OperationMethod) -> String {
-    let mut buf = String::new();
-
-    if let Some(summary) = &method.summary {
-        buf.push_str(summary.trim_end_matches(['.', ',']));
-        buf.push_str(" as a Stream\n\n");
-    }
-    if let Some(description) = &method.description {
-        buf.push_str(description);
-        buf.push_str("\n\n");
-    }
-
-    buf.push_str(&format!(
-        "Sends repeated `{}` requests to `{}` until there are no more results.\n\n",
-        method.method.as_str().to_ascii_uppercase(),
-        method.path.to_string(),
-    ));
-
-    if method
-        .params
-        .iter()
-        .filter(|param| param.api_name.as_str() != "page_token")
-        .filter(|param| param.description.is_some())
-        .count()
-        > 0
-    {
-        buf.push_str("Arguments:\n");
-        for param in &method.params {
-            if param.api_name.as_str() == "page_token" {
-                continue;
-            }
-
             buf.push_str(&format!("- `{}`", param.name));
             if let Some(description) = &param.description {
                 buf.push_str(": ");

@@ -337,7 +337,6 @@ impl Generator {
                             .json_body(value)
                         },
                     ),
-                    crate::method::OperationResponseKind::Upgrade => Default::default(),
                 };
 
                 match status_code {

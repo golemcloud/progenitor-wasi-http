@@ -1,7 +1,9 @@
 #[allow(unused_imports)]
-use progenitor_client::{encode_path, ClientHooks, OperationInfo, RequestBuilderExt};
+use progenitor_client::{
+    encode_path, ClientHooks, OperationInfo, RequestBuilderExt, RequestBuilderQuery,
+};
 #[allow(unused_imports)]
-pub use progenitor_client::{ByteStream, ClientInfo, Error, ResponseValue};
+pub use progenitor_client::{ClientInfo, Error, ResponseValue};
 /// Types used as operation parameters and responses.
 #[allow(clippy::all)]
 pub mod types {
@@ -2478,41 +2480,40 @@ pub mod types {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 ///Client for Buildomat
 ///
 ///Version: 1.0
 pub struct Client {
     pub(crate) baseurl: String,
-    pub(crate) client: reqwest::Client,
+    pub(crate) client: wstd::http::Client,
 }
 
 impl Client {
     /// Create a new client.
     ///
     /// `baseurl` is the base URL provided to the internal
-    /// `reqwest::Client`, and should include a scheme and hostname,
+    /// `wstd::http::Client`, and should include a scheme and hostname,
     /// as well as port and a path stem if applicable.
     pub fn new(baseurl: &str) -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
         let client = {
             let dur = ::std::time::Duration::from_secs(15u64);
-            reqwest::ClientBuilder::new()
-                .connect_timeout(dur)
-                .timeout(dur)
+            let mut client = wstd::http::Client::new();
+            client.set_connect_timeout(dur);
+            client.set_first_byte_timeout(dur);
+            client.set_between_bytes_timeout(dur);
+            client
         };
-        #[cfg(target_arch = "wasm32")]
-        let client = reqwest::ClientBuilder::new();
-        Self::new_with_client(baseurl, client.build().unwrap())
+        Self::new_with_client(baseurl, client)
     }
 
-    /// Construct a new client with an existing `reqwest::Client`,
+    /// Construct a new client with an existing `wstd::http::Client`,
     /// allowing more control over its configuration.
     ///
     /// `baseurl` is the base URL provided to the internal
-    /// `reqwest::Client`, and should include a scheme and hostname,
+    /// `wstd::http::Client`, and should include a scheme and hostname,
     /// as well as port and a path stem if applicable.
-    pub fn new_with_client(baseurl: &str, client: reqwest::Client) -> Self {
+    pub fn new_with_client(baseurl: &str, client: wstd::http::Client) -> Self {
         Self {
             baseurl: baseurl.to_string(),
             client,
@@ -2529,7 +2530,7 @@ impl ClientInfo<()> for Client {
         self.baseurl.as_str()
     }
 
-    fn client(&self) -> &reqwest::Client {
+    fn client(&self) -> &wstd::http::Client {
         &self.client
     }
 
@@ -2798,8 +2799,8 @@ pub mod builder {
     use super::types;
     #[allow(unused_imports)]
     use super::{
-        encode_path, ByteStream, ClientHooks, ClientInfo, Error, OperationInfo, RequestBuilderExt,
-        ResponseValue,
+        encode_path, ClientHooks, ClientInfo, Error, OperationInfo, RequestBuilderExt,
+        RequestBuilderQuery, ResponseValue,
     };
     ///Builder for [`Client::control_hold`]
     ///
@@ -2817,22 +2818,24 @@ pub mod builder {
         ///Sends a `POST` request to `/v1/control/hold`
         pub async fn send(self) -> Result<ResponseValue<()>, Error<()>> {
             let Self { client } = self;
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
             let url = format!("{}/v1/control/hold", client.baseurl,);
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
             #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .post(url)
-                .header(
-                    ::reqwest::header::ACCEPT,
-                    ::reqwest::header::HeaderValue::from_static("application/json"),
-                )
-                .headers(header_map)
-                .build()?;
+            let mut builder = ::wstd::http::Request::post(url).header(
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
+            );
+            {
+                let header_map = builder.headers_mut().unwrap();
+                header_map.append(
+                    ::http::header::HeaderName::from_static("api-version"),
+                    ::http::header::HeaderValue::from_static(super::Client::api_version()),
+                );
+            }
+            let mut request = builder.body(::wstd::io::empty())?;
             let info = OperationInfo {
                 operation_id: "control_hold",
             };
@@ -2863,14 +2866,21 @@ pub mod builder {
         ///Sends a `POST` request to `/v1/control/resume`
         pub async fn send(self) -> Result<ResponseValue<()>, Error<()>> {
             let Self { client } = self;
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
             let url = format!("{}/v1/control/resume", client.baseurl,);
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
             #[allow(unused_mut)]
-            let mut request = client.client.post(url).headers(header_map).build()?;
+            let mut builder = ::wstd::http::Request::post(url);
+            {
+                let header_map = builder.headers_mut().unwrap();
+                header_map.append(
+                    ::http::header::HeaderName::from_static("api-version"),
+                    ::http::header::HeaderValue::from_static(super::Client::api_version()),
+                );
+            }
+            let mut request = builder.body(::wstd::io::empty())?;
             let info = OperationInfo {
                 operation_id: "control_resume",
             };
@@ -2916,26 +2926,28 @@ pub mod builder {
         pub async fn send(self) -> Result<ResponseValue<types::Task>, Error<()>> {
             let Self { client, task } = self;
             let task = task.map_err(Error::InvalidRequest)?;
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
             let url = format!(
                 "{}/v1/task/{}",
                 client.baseurl,
                 encode_path(&task.to_string()),
             );
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
             #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .get(url)
-                .header(
-                    ::reqwest::header::ACCEPT,
-                    ::reqwest::header::HeaderValue::from_static("application/json"),
-                )
-                .headers(header_map)
-                .build()?;
+            let mut builder = ::wstd::http::Request::get(url).header(
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
+            );
+            {
+                let header_map = builder.headers_mut().unwrap();
+                header_map.append(
+                    ::http::header::HeaderName::from_static("api-version"),
+                    ::http::header::HeaderValue::from_static(super::Client::api_version()),
+                );
+            }
+            let mut request = builder.body(::wstd::io::empty())?;
             let info = OperationInfo {
                 operation_id: "task_get",
             };
@@ -2966,22 +2978,24 @@ pub mod builder {
         ///Sends a `GET` request to `/v1/tasks`
         pub async fn send(self) -> Result<ResponseValue<::std::vec::Vec<types::Task>>, Error<()>> {
             let Self { client } = self;
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
             let url = format!("{}/v1/tasks", client.baseurl,);
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
             #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .get(url)
-                .header(
-                    ::reqwest::header::ACCEPT,
-                    ::reqwest::header::HeaderValue::from_static("application/json"),
-                )
-                .headers(header_map)
-                .build()?;
+            let mut builder = ::wstd::http::Request::get(url).header(
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
+            );
+            {
+                let header_map = builder.headers_mut().unwrap();
+                header_map.append(
+                    ::http::header::HeaderName::from_static("api-version"),
+                    ::http::header::HeaderValue::from_static(super::Client::api_version()),
+                );
+            }
+            let mut request = builder.body(::wstd::io::empty())?;
             let info = OperationInfo {
                 operation_id: "tasks_get",
             };
@@ -3039,23 +3053,24 @@ pub mod builder {
             let body = body
                 .and_then(|v| types::TaskSubmit::try_from(v).map_err(|e| e.to_string()))
                 .map_err(Error::InvalidRequest)?;
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
             let url = format!("{}/v1/tasks", client.baseurl,);
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
             #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .post(url)
-                .header(
-                    ::reqwest::header::ACCEPT,
-                    ::reqwest::header::HeaderValue::from_static("application/json"),
-                )
-                .json(&body)
-                .headers(header_map)
-                .build()?;
+            let mut builder = ::wstd::http::Request::post(url).header(
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
+            );
+            {
+                let header_map = builder.headers_mut().unwrap();
+                header_map.append(
+                    ::http::header::HeaderName::from_static("api-version"),
+                    ::http::header::HeaderValue::from_static(super::Client::api_version()),
+                );
+            }
+            let mut request = builder.json(&body)?;
             let info = OperationInfo {
                 operation_id: "task_submit",
             };
@@ -3121,27 +3136,30 @@ pub mod builder {
             } = self;
             let task = task.map_err(Error::InvalidRequest)?;
             let minseq = minseq.map_err(Error::InvalidRequest)?;
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
             let url = format!(
                 "{}/v1/tasks/{}/events",
                 client.baseurl,
                 encode_path(&task.to_string()),
             );
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
             #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .get(url)
+            let mut builder = ::wstd::http::Request::get(url)
                 .header(
-                    ::reqwest::header::ACCEPT,
-                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                    ::http::header::ACCEPT,
+                    ::http::header::HeaderValue::from_static("application/json"),
                 )
-                .query(&progenitor_client::QueryParam::new("minseq", &minseq))
-                .headers(header_map)
-                .build()?;
+                .query(&progenitor_client::QueryParam::new("minseq", &minseq));
+            {
+                let header_map = builder.headers_mut().unwrap();
+                header_map.append(
+                    ::http::header::HeaderName::from_static("api-version"),
+                    ::http::header::HeaderValue::from_static(super::Client::api_version()),
+                );
+            }
+            let mut request = builder.body(::wstd::io::empty())?;
             let info = OperationInfo {
                 operation_id: "task_events_get",
             };
@@ -3189,26 +3207,28 @@ pub mod builder {
         ) -> Result<ResponseValue<::std::vec::Vec<types::TaskOutput>>, Error<()>> {
             let Self { client, task } = self;
             let task = task.map_err(Error::InvalidRequest)?;
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
             let url = format!(
                 "{}/v1/tasks/{}/outputs",
                 client.baseurl,
                 encode_path(&task.to_string()),
             );
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
             #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .get(url)
-                .header(
-                    ::reqwest::header::ACCEPT,
-                    ::reqwest::header::HeaderValue::from_static("application/json"),
-                )
-                .headers(header_map)
-                .build()?;
+            let mut builder = ::wstd::http::Request::get(url).header(
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
+            );
+            {
+                let header_map = builder.headers_mut().unwrap();
+                header_map.append(
+                    ::http::header::HeaderName::from_static("api-version"),
+                    ::http::header::HeaderValue::from_static(super::Client::api_version()),
+                );
+            }
+            let mut request = builder.body(::wstd::io::empty())?;
             let info = OperationInfo {
                 operation_id: "task_outputs_get",
             };
@@ -3263,7 +3283,7 @@ pub mod builder {
         }
 
         ///Sends a `GET` request to `/v1/tasks/{task}/outputs/{output}`
-        pub async fn send(self) -> Result<ResponseValue<ByteStream>, Error<()>> {
+        pub async fn send(self) -> Result<ResponseValue<Vec<u8>>, Error<()>> {
             let Self {
                 client,
                 task,
@@ -3271,19 +3291,26 @@ pub mod builder {
             } = self;
             let task = task.map_err(Error::InvalidRequest)?;
             let output = output.map_err(Error::InvalidRequest)?;
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
             let url = format!(
                 "{}/v1/tasks/{}/outputs/{}",
                 client.baseurl,
                 encode_path(&task.to_string()),
                 encode_path(&output.to_string()),
             );
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
             #[allow(unused_mut)]
-            let mut request = client.client.get(url).headers(header_map).build()?;
+            let mut builder = ::wstd::http::Request::get(url);
+            {
+                let header_map = builder.headers_mut().unwrap();
+                header_map.append(
+                    ::http::header::HeaderName::from_static("api-version"),
+                    ::http::header::HeaderValue::from_static(super::Client::api_version()),
+                );
+            }
+            let mut request = builder.body(::wstd::io::empty())?;
             let info = OperationInfo {
                 operation_id: "task_output_download",
             };
@@ -3292,7 +3319,7 @@ pub mod builder {
             client.post(&result, &info).await?;
             let response = result?;
             match response.status().as_u16() {
-                200..=299 => Ok(ResponseValue::stream(response)),
+                200..=299 => ResponseValue::raw(response).await,
                 _ => Err(Error::UnexpectedResponse(response)),
             }
         }
@@ -3341,23 +3368,24 @@ pub mod builder {
             let body = body
                 .and_then(|v| types::UserCreate::try_from(v).map_err(|e| e.to_string()))
                 .map_err(Error::InvalidRequest)?;
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
             let url = format!("{}/v1/users", client.baseurl,);
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
             #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .post(url)
-                .header(
-                    ::reqwest::header::ACCEPT,
-                    ::reqwest::header::HeaderValue::from_static("application/json"),
-                )
-                .json(&body)
-                .headers(header_map)
-                .build()?;
+            let mut builder = ::wstd::http::Request::post(url).header(
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
+            );
+            {
+                let header_map = builder.headers_mut().unwrap();
+                header_map.append(
+                    ::http::header::HeaderName::from_static("api-version"),
+                    ::http::header::HeaderValue::from_static(super::Client::api_version()),
+                );
+            }
+            let mut request = builder.json(&body)?;
             let info = OperationInfo {
                 operation_id: "user_create",
             };
@@ -3388,22 +3416,24 @@ pub mod builder {
         ///Sends a `GET` request to `/v1/whoami`
         pub async fn send(self) -> Result<ResponseValue<types::WhoamiResult>, Error<()>> {
             let Self { client } = self;
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
             let url = format!("{}/v1/whoami", client.baseurl,);
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
             #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .get(url)
-                .header(
-                    ::reqwest::header::ACCEPT,
-                    ::reqwest::header::HeaderValue::from_static("application/json"),
-                )
-                .headers(header_map)
-                .build()?;
+            let mut builder = ::wstd::http::Request::get(url).header(
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
+            );
+            {
+                let header_map = builder.headers_mut().unwrap();
+                header_map.append(
+                    ::http::header::HeaderName::from_static("api-version"),
+                    ::http::header::HeaderValue::from_static(super::Client::api_version()),
+                );
+            }
+            let mut request = builder.body(::wstd::io::empty())?;
             let info = OperationInfo {
                 operation_id: "whoami",
             };
@@ -3424,7 +3454,7 @@ pub mod builder {
     #[derive(Debug)]
     pub struct WhoamiPutName<'a> {
         client: &'a super::Client,
-        body: Result<reqwest::Body, String>,
+        body: Result<wstd::http::body::BoundedBody<Vec<u8>>, String>,
     }
 
     impl<'a> WhoamiPutName<'a> {
@@ -3439,10 +3469,11 @@ pub mod builder {
         where
             V: std::convert::TryInto<String>,
         {
+            use wstd::http::IntoBody;
             self.body = value
                 .try_into()
                 .map_err(|_| "conversion to `String` for body failed".to_string())
-                .map(|v| v.into());
+                .map(|v| v.into_body());
             self
         }
 
@@ -3450,23 +3481,26 @@ pub mod builder {
         pub async fn send(self) -> Result<ResponseValue<()>, Error<()>> {
             let Self { client, body } = self;
             let body = body.map_err(Error::InvalidRequest)?;
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
             let url = format!("{}/v1/whoami/name", client.baseurl,);
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
             #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .put(url)
+            let mut builder = ::wstd::http::Request::put(url);
+            {
+                let header_map = builder.headers_mut().unwrap();
+                header_map.append(
+                    ::http::header::HeaderName::from_static("api-version"),
+                    ::http::header::HeaderValue::from_static(super::Client::api_version()),
+                );
+            }
+            let mut request = builder
                 .header(
-                    ::reqwest::header::CONTENT_TYPE,
-                    ::reqwest::header::HeaderValue::from_static("text/plain"),
+                    ::http::header::CONTENT_TYPE,
+                    ::http::header::HeaderValue::from_static("text/plain"),
                 )
-                .body(body)
-                .headers(header_map)
-                .build()?;
+                .body(body)?;
             let info = OperationInfo {
                 operation_id: "whoami_put_name",
             };
@@ -3524,23 +3558,24 @@ pub mod builder {
             let body = body
                 .and_then(|v| types::WorkerBootstrap::try_from(v).map_err(|e| e.to_string()))
                 .map_err(Error::InvalidRequest)?;
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
             let url = format!("{}/v1/worker/bootstrap", client.baseurl,);
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
             #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .post(url)
-                .header(
-                    ::reqwest::header::ACCEPT,
-                    ::reqwest::header::HeaderValue::from_static("application/json"),
-                )
-                .json(&body)
-                .headers(header_map)
-                .build()?;
+            let mut builder = ::wstd::http::Request::post(url).header(
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
+            );
+            {
+                let header_map = builder.headers_mut().unwrap();
+                header_map.append(
+                    ::http::header::HeaderName::from_static("api-version"),
+                    ::http::header::HeaderValue::from_static(super::Client::api_version()),
+                );
+            }
+            let mut request = builder.json(&body)?;
             let info = OperationInfo {
                 operation_id: "worker_bootstrap",
             };
@@ -3571,22 +3606,24 @@ pub mod builder {
         ///Sends a `GET` request to `/v1/worker/ping`
         pub async fn send(self) -> Result<ResponseValue<types::WorkerPingResult>, Error<()>> {
             let Self { client } = self;
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
             let url = format!("{}/v1/worker/ping", client.baseurl,);
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
             #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .get(url)
-                .header(
-                    ::reqwest::header::ACCEPT,
-                    ::reqwest::header::HeaderValue::from_static("application/json"),
-                )
-                .headers(header_map)
-                .build()?;
+            let mut builder = ::wstd::http::Request::get(url).header(
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
+            );
+            {
+                let header_map = builder.headers_mut().unwrap();
+                header_map.append(
+                    ::http::header::HeaderName::from_static("api-version"),
+                    ::http::header::HeaderValue::from_static(super::Client::api_version()),
+                );
+            }
+            let mut request = builder.body(::wstd::io::empty())?;
             let info = OperationInfo {
                 operation_id: "worker_ping",
             };
@@ -3659,23 +3696,25 @@ pub mod builder {
             let body = body
                 .and_then(|v| types::WorkerAppendTask::try_from(v).map_err(|e| e.to_string()))
                 .map_err(Error::InvalidRequest)?;
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
             let url = format!(
                 "{}/v1/worker/task/{}/append",
                 client.baseurl,
                 encode_path(&task.to_string()),
             );
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
             #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .post(url)
-                .json(&body)
-                .headers(header_map)
-                .build()?;
+            let mut builder = ::wstd::http::Request::post(url);
+            {
+                let header_map = builder.headers_mut().unwrap();
+                header_map.append(
+                    ::http::header::HeaderName::from_static("api-version"),
+                    ::http::header::HeaderValue::from_static(super::Client::api_version()),
+                );
+            }
+            let mut request = builder.json(&body)?;
             let info = OperationInfo {
                 operation_id: "worker_task_append",
             };
@@ -3697,7 +3736,7 @@ pub mod builder {
     pub struct WorkerTaskUploadChunk<'a> {
         client: &'a super::Client,
         task: Result<::std::string::String, String>,
-        body: Result<reqwest::Body, String>,
+        body: Result<wstd::http::body::BoundedBody<Vec<u8>>, String>,
     }
 
     impl<'a> WorkerTaskUploadChunk<'a> {
@@ -3719,13 +3758,13 @@ pub mod builder {
             self
         }
 
-        pub fn body<B>(mut self, value: B) -> Self
-        where
-            B: std::convert::TryInto<reqwest::Body>,
-        {
-            self.body = value
-                .try_into()
-                .map_err(|_| "conversion to `reqwest::Body` for body failed".to_string());
+        pub fn body<
+            B: wstd::http::body::IntoBody<IntoBody = wstd::http::body::BoundedBody<Vec<u8>>>,
+        >(
+            mut self,
+            value: B,
+        ) -> Self {
+            self.body = Ok(value.into_body());
             self
         }
 
@@ -3734,31 +3773,33 @@ pub mod builder {
             let Self { client, task, body } = self;
             let task = task.map_err(Error::InvalidRequest)?;
             let body = body.map_err(Error::InvalidRequest)?;
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
             let url = format!(
                 "{}/v1/worker/task/{}/chunk",
                 client.baseurl,
                 encode_path(&task.to_string()),
             );
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
             #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .post(url)
+            let mut builder = ::wstd::http::Request::post(url).header(
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
+            );
+            {
+                let header_map = builder.headers_mut().unwrap();
+                header_map.append(
+                    ::http::header::HeaderName::from_static("api-version"),
+                    ::http::header::HeaderValue::from_static(super::Client::api_version()),
+                );
+            }
+            let mut request = builder
                 .header(
-                    ::reqwest::header::ACCEPT,
-                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                    ::http::header::CONTENT_TYPE,
+                    ::http::header::HeaderValue::from_static("application/octet-stream"),
                 )
-                .header(
-                    ::reqwest::header::CONTENT_TYPE,
-                    ::reqwest::header::HeaderValue::from_static("application/octet-stream"),
-                )
-                .body(body)
-                .headers(header_map)
-                .build()?;
+                .body(body)?;
             let info = OperationInfo {
                 operation_id: "worker_task_upload_chunk",
             };
@@ -3831,23 +3872,25 @@ pub mod builder {
             let body = body
                 .and_then(|v| types::WorkerCompleteTask::try_from(v).map_err(|e| e.to_string()))
                 .map_err(Error::InvalidRequest)?;
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
             let url = format!(
                 "{}/v1/worker/task/{}/complete",
                 client.baseurl,
                 encode_path(&task.to_string()),
             );
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
             #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .post(url)
-                .json(&body)
-                .headers(header_map)
-                .build()?;
+            let mut builder = ::wstd::http::Request::post(url);
+            {
+                let header_map = builder.headers_mut().unwrap();
+                header_map.append(
+                    ::http::header::HeaderName::from_static("api-version"),
+                    ::http::header::HeaderValue::from_static(super::Client::api_version()),
+                );
+            }
+            let mut request = builder.json(&body)?;
             let info = OperationInfo {
                 operation_id: "worker_task_complete",
             };
@@ -3918,23 +3961,25 @@ pub mod builder {
             let body = body
                 .and_then(|v| types::WorkerAddOutput::try_from(v).map_err(|e| e.to_string()))
                 .map_err(Error::InvalidRequest)?;
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
             let url = format!(
                 "{}/v1/worker/task/{}/output",
                 client.baseurl,
                 encode_path(&task.to_string()),
             );
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
             #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .post(url)
-                .json(&body)
-                .headers(header_map)
-                .build()?;
+            let mut builder = ::wstd::http::Request::post(url);
+            {
+                let header_map = builder.headers_mut().unwrap();
+                header_map.append(
+                    ::http::header::HeaderName::from_static("api-version"),
+                    ::http::header::HeaderValue::from_static(super::Client::api_version()),
+                );
+            }
+            let mut request = builder.json(&body)?;
             let info = OperationInfo {
                 operation_id: "worker_task_add_output",
             };
@@ -3965,22 +4010,24 @@ pub mod builder {
         ///Sends a `GET` request to `/v1/workers`
         pub async fn send(self) -> Result<ResponseValue<types::WorkersResult>, Error<()>> {
             let Self { client } = self;
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
             let url = format!("{}/v1/workers", client.baseurl,);
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
             #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .get(url)
-                .header(
-                    ::reqwest::header::ACCEPT,
-                    ::reqwest::header::HeaderValue::from_static("application/json"),
-                )
-                .headers(header_map)
-                .build()?;
+            let mut builder = ::wstd::http::Request::get(url).header(
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
+            );
+            {
+                let header_map = builder.headers_mut().unwrap();
+                header_map.append(
+                    ::http::header::HeaderName::from_static("api-version"),
+                    ::http::header::HeaderValue::from_static(super::Client::api_version()),
+                );
+            }
+            let mut request = builder.body(::wstd::io::empty())?;
             let info = OperationInfo {
                 operation_id: "workers_list",
             };
@@ -4011,14 +4058,21 @@ pub mod builder {
         ///Sends a `POST` request to `/v1/workers/recycle`
         pub async fn send(self) -> Result<ResponseValue<()>, Error<()>> {
             let Self { client } = self;
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
             let url = format!("{}/v1/workers/recycle", client.baseurl,);
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
             #[allow(unused_mut)]
-            let mut request = client.client.post(url).headers(header_map).build()?;
+            let mut builder = ::wstd::http::Request::post(url);
+            {
+                let header_map = builder.headers_mut().unwrap();
+                header_map.append(
+                    ::http::header::HeaderName::from_static("api-version"),
+                    ::http::header::HeaderValue::from_static(super::Client::api_version()),
+                );
+            }
+            let mut request = builder.body(::wstd::io::empty())?;
             let info = OperationInfo {
                 operation_id: "workers_recycle",
             };
@@ -4065,23 +4119,26 @@ pub mod builder {
         pub async fn send(self) -> Result<ResponseValue<::std::string::String>, Error<()>> {
             let Self { client, id } = self;
             let id = id.map_err(Error::InvalidRequest)?;
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
             let url = format!("{}/v1/things", client.baseurl,);
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
             #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .get(url)
+            let mut builder = ::wstd::http::Request::get(url)
                 .header(
-                    ::reqwest::header::ACCEPT,
-                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                    ::http::header::ACCEPT,
+                    ::http::header::HeaderValue::from_static("application/json"),
                 )
-                .query(&progenitor_client::QueryParam::new("id", &id))
-                .headers(header_map)
-                .build()?;
+                .query(&progenitor_client::QueryParam::new("id", &id));
+            {
+                let header_map = builder.headers_mut().unwrap();
+                header_map.append(
+                    ::http::header::HeaderName::from_static("api-version"),
+                    ::http::header::HeaderValue::from_static(super::Client::api_version()),
+                );
+            }
+            let mut request = builder.body(::wstd::io::empty())?;
             let info = OperationInfo {
                 operation_id: "get_thing_or_things",
             };
@@ -4130,17 +4187,24 @@ pub mod builder {
                 accept_language,
             } = self;
             let accept_language = accept_language.map_err(Error::InvalidRequest)?;
+            #[allow(unused_imports)]
+            use wstd::http::request::JsonRequest;
+            #[allow(unused_imports)]
+            use wstd::http::IntoBody;
             let url = format!("{}/v1/header-arg", client.baseurl,);
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(2usize);
-            header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
-            );
-            if let Some(value) = accept_language {
-                header_map.append("accept-language", value.to_string().try_into()?);
-            }
             #[allow(unused_mut)]
-            let mut request = client.client.get(url).headers(header_map).build()?;
+            let mut builder = ::wstd::http::Request::get(url);
+            {
+                let header_map = builder.headers_mut().unwrap();
+                header_map.append(
+                    ::http::header::HeaderName::from_static("api-version"),
+                    ::http::header::HeaderValue::from_static(super::Client::api_version()),
+                );
+                if let Some(value) = accept_language {
+                    header_map.append("accept-language", value.to_string().try_into()?);
+                }
+            }
+            let mut request = builder.body(::wstd::io::empty())?;
             let info = OperationInfo {
                 operation_id: "header_arg",
             };

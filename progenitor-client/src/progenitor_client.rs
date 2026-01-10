@@ -7,46 +7,8 @@
 use std::ops::{Deref, DerefMut};
 
 use bytes::Bytes;
-use futures_core::Stream;
-use reqwest::RequestBuilder;
 use serde::{de::DeserializeOwned, ser::SerializeStruct, Serialize};
-
-#[cfg(not(target_arch = "wasm32"))]
-type InnerByteStream = std::pin::Pin<Box<dyn Stream<Item = reqwest::Result<Bytes>> + Send + Sync>>;
-
-#[cfg(target_arch = "wasm32")]
-type InnerByteStream = std::pin::Pin<Box<dyn Stream<Item = reqwest::Result<Bytes>>>>;
-
-/// Untyped byte stream used for both success and error responses.
-pub struct ByteStream(InnerByteStream);
-
-impl ByteStream {
-    /// Creates a new ByteStream
-    ///
-    /// Useful for generating test fixtures.
-    pub fn new(inner: InnerByteStream) -> Self {
-        Self(inner)
-    }
-
-    /// Consumes the [`ByteStream`] and return its inner [`Stream`].
-    pub fn into_inner(self) -> InnerByteStream {
-        self.0
-    }
-}
-
-impl Deref for ByteStream {
-    type Target = InnerByteStream;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl DerefMut for ByteStream {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
+use wstd::http::IntoBody;
 
 /// Interface for which an implementation is generated for all clients.
 pub trait ClientInfo<Inner> {
@@ -59,8 +21,8 @@ pub trait ClientInfo<Inner> {
     /// Get the base URL to which requests are made.
     fn baseurl(&self) -> &str;
 
-    /// Get the internal `reqwest::Client` used to make requests.
-    fn client(&self) -> &reqwest::Client;
+    /// Get the internal `wstd::http::Client` used to make requests.
+    fn client(&self) -> &wstd::http::Client;
 
     /// Get the inner value of type `T` if one is specified.
     fn inner(&self) -> &Inner;
@@ -78,7 +40,7 @@ where
         (*self).baseurl()
     }
 
-    fn client(&self) -> &reqwest::Client {
+    fn client(&self) -> &wstd::http::Client {
         (*self).client()
     }
 
@@ -104,18 +66,18 @@ where
 {
     /// Runs prior to the execution of the request. This may be used to modify
     /// the request before it is transmitted.
-    async fn pre<E>(
+    async fn pre<E, B: wstd::http::Body>(
         &self,
-        request: &mut reqwest::Request,
+        request: &mut wstd::http::Request<B>,
         info: &OperationInfo,
     ) -> std::result::Result<(), Error<E>> {
         Ok(())
     }
 
     /// Runs after completion of the request.
-    async fn post<E>(
+    async fn post<E, B: wstd::http::Body>(
         &self,
-        result: &reqwest::Result<reqwest::Response>,
+        result: &wstd::http::Result<wstd::http::Response<B>>,
         info: &OperationInfo,
     ) -> std::result::Result<(), Error<E>> {
         Ok(())
@@ -129,25 +91,25 @@ where
     /// # impl ClientInfo<()> for X {
     /// #   fn api_version() -> &'static str { panic!() }
     /// #   fn baseurl(&self) -> &str { panic!() }
-    /// #   fn client(&self) -> &reqwest::Client { panic!() }
+    /// #   fn client(&self) -> &wstd::http::Client { panic!() }
     /// #   fn inner(&self) -> &() { panic!() }
     /// # }
     /// # impl ClientHooks for X {
-    /// #   async fn exec(
+    /// #   async fn exec<B: wstd::http::Body>(
     /// #       &self,
-    /// #       request: reqwest::Request,
+    /// #       request: wstd::http::Request<B>,
     /// #       info: &OperationInfo,
-    /// #   ) -> reqwest::Result<reqwest::Response> {
-    ///         self.client().execute(request).await
+    /// #   ) -> wstd::http::Result<wstd::http::Response<wstd::http::body::IncomingBody>> {
+    ///         self.client().send(request).await
     /// #   }
     /// # }
     /// ```
-    async fn exec(
+    async fn exec<B: wstd::http::Body>(
         &self,
-        request: reqwest::Request,
+        request: wstd::http::Request<B>,
         info: &OperationInfo,
-    ) -> reqwest::Result<reqwest::Response> {
-        self.client().execute(request).await
+    ) -> wstd::http::Result<wstd::http::Response<wstd::http::body::IncomingBody>> {
+        self.client().send(request).await
     }
 }
 
@@ -157,19 +119,22 @@ where
 /// generated from the server (see [`Error::ErrorResponse`])
 pub struct ResponseValue<T> {
     inner: T,
-    status: reqwest::StatusCode,
-    headers: reqwest::header::HeaderMap,
+    status: wstd::http::StatusCode,
+    headers: wstd::http::HeaderMap,
     // TODO cookies?
 }
 
 impl<T: DeserializeOwned> ResponseValue<T> {
     #[doc(hidden)]
-    pub async fn from_response<E>(response: reqwest::Response) -> Result<Self, Error<E>> {
+    pub async fn from_response<E>(
+        mut response: wstd::http::Response<wstd::http::body::IncomingBody>,
+    ) -> Result<Self, Error<E>> {
         let status = response.status();
         let headers = response.headers().clone();
-        let full = response.bytes().await.map_err(Error::ResponseBodyError)?;
-        let inner =
-            serde_json::from_slice(&full).map_err(|e| Error::InvalidResponsePayload(full, e))?;
+        let body = response.body_mut();
+        let full = body.bytes().await.map_err(Error::ResponseBodyError)?;
+        let inner = serde_json::from_slice(&full)
+            .map_err(|e| Error::InvalidResponsePayload(full.into(), e))?;
 
         Ok(Self {
             inner,
@@ -179,44 +144,26 @@ impl<T: DeserializeOwned> ResponseValue<T> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-impl ResponseValue<reqwest::Upgraded> {
+impl ResponseValue<Vec<u8>> {
     #[doc(hidden)]
-    pub async fn upgrade<E: std::fmt::Debug>(
-        response: reqwest::Response,
+    pub async fn raw<E>(
+        mut response: wstd::http::Response<wstd::http::body::IncomingBody>,
     ) -> Result<Self, Error<E>> {
         let status = response.status();
         let headers = response.headers().clone();
-        if status == reqwest::StatusCode::SWITCHING_PROTOCOLS {
-            let inner = response.upgrade().await.map_err(Error::InvalidUpgrade)?;
-
-            Ok(Self {
-                inner,
-                status,
-                headers,
-            })
-        } else {
-            Err(Error::UnexpectedResponse(response))
-        }
-    }
-}
-
-impl ResponseValue<ByteStream> {
-    #[doc(hidden)]
-    pub fn stream(response: reqwest::Response) -> Self {
-        let status = response.status();
-        let headers = response.headers().clone();
-        Self {
-            inner: ByteStream(Box::pin(response.bytes_stream())),
+        let body = response.body_mut();
+        let full = body.bytes().await.map_err(Error::ResponseBodyError)?;
+        Ok(Self {
+            inner: full,
             status,
             headers,
-        }
+        })
     }
 }
 
 impl ResponseValue<()> {
     #[doc(hidden)]
-    pub fn empty(response: reqwest::Response) -> Self {
+    pub fn empty(response: wstd::http::Response<wstd::http::body::IncomingBody>) -> Self {
         let status = response.status();
         let headers = response.headers().clone();
         // TODO is there anything we want to do to confirm that there is no
@@ -233,7 +180,7 @@ impl<T> ResponseValue<T> {
     /// Creates a [`ResponseValue`] from the inner type, status, and headers.
     ///
     /// Useful for generating test fixtures.
-    pub fn new(inner: T, status: reqwest::StatusCode, headers: reqwest::header::HeaderMap) -> Self {
+    pub fn new(inner: T, status: wstd::http::StatusCode, headers: wstd::http::HeaderMap) -> Self {
         Self {
             inner,
             status,
@@ -247,12 +194,12 @@ impl<T> ResponseValue<T> {
     }
 
     /// Gets the status from this response.
-    pub fn status(&self) -> reqwest::StatusCode {
+    pub fn status(&self) -> wstd::http::StatusCode {
         self.status
     }
 
     /// Gets the headers from this response.
-    pub fn headers(&self) -> &reqwest::header::HeaderMap {
+    pub fn headers(&self) -> &wstd::http::HeaderMap {
         &self.headers
     }
 
@@ -260,7 +207,7 @@ impl<T> ResponseValue<T> {
     /// valid.
     pub fn content_length(&self) -> Option<u64> {
         self.headers
-            .get(reqwest::header::CONTENT_LENGTH)?
+            .get(http::header::CONTENT_LENGTH)?
             .to_str()
             .ok()?
             .parse::<u64>()
@@ -283,13 +230,6 @@ impl<T> ResponseValue<T> {
             status,
             headers,
         })
-    }
-}
-
-impl ResponseValue<ByteStream> {
-    /// Consumes the `ResponseValue`, returning the wrapped [`Stream`].
-    pub fn into_inner_stream(self) -> InnerByteStream {
-        self.into_inner().into_inner()
     }
 }
 
@@ -329,23 +269,23 @@ pub enum Error<E = ()> {
     InvalidRequest(String),
 
     /// A server error either due to the data, or with the connection.
-    CommunicationError(reqwest::Error),
+    CommunicationError(wstd::http::Error),
 
     /// An expected response when upgrading connection.
-    InvalidUpgrade(reqwest::Error),
+    InvalidUpgrade(wstd::http::Error),
 
     /// A documented, expected error response.
     ErrorResponse(ResponseValue<E>),
 
     /// Encountered an error reading the body for an expected response.
-    ResponseBodyError(reqwest::Error),
+    ResponseBodyError(wstd::http::Error),
 
     /// An expected response code whose deserialization failed.
     InvalidResponsePayload(Bytes, serde_json::Error),
 
     /// A response not listed in the API description. This may represent a
     /// success or failure response; check `status().is_success()`.
-    UnexpectedResponse(reqwest::Response),
+    UnexpectedResponse(http::Response<wstd::http::body::IncomingBody>),
 
     /// A custom error from a consumer-defined hook.
     Custom(String),
@@ -353,14 +293,14 @@ pub enum Error<E = ()> {
 
 impl<E> Error<E> {
     /// Returns the status code, if the error was generated from a response.
-    pub fn status(&self) -> Option<reqwest::StatusCode> {
+    pub fn status(&self) -> Option<wstd::http::StatusCode> {
         match self {
             Error::InvalidRequest(_) => None,
             Error::Custom(_) => None,
-            Error::CommunicationError(e) => e.status(),
+            Error::CommunicationError(_) => None,
             Error::ErrorResponse(rv) => Some(rv.status()),
-            Error::InvalidUpgrade(e) => e.status(),
-            Error::ResponseBodyError(e) => e.status(),
+            Error::InvalidUpgrade(_) => None,
+            Error::ResponseBodyError(_) => None,
             Error::InvalidResponsePayload(_, _) => None,
             Error::UnexpectedResponse(r) => Some(r.status()),
         }
@@ -398,14 +338,20 @@ impl<E> From<std::convert::Infallible> for Error<E> {
     }
 }
 
-impl<E> From<reqwest::Error> for Error<E> {
-    fn from(e: reqwest::Error) -> Self {
+impl<E> From<wstd::http::Error> for Error<E> {
+    fn from(e: wstd::http::Error) -> Self {
         Self::CommunicationError(e)
     }
 }
 
-impl<E> From<reqwest::header::InvalidHeaderValue> for Error<E> {
-    fn from(e: reqwest::header::InvalidHeaderValue) -> Self {
+impl<E> From<http::Error> for Error<E> {
+    fn from(e: http::Error) -> Self {
+        Self::InvalidRequest(e.to_string())
+    }
+}
+
+impl<E> From<wstd::http::error::InvalidHeaderValue> for Error<E> {
+    fn from(e: wstd::http::error::InvalidHeaderValue) -> Self {
         Self::InvalidRequest(e.to_string())
     }
 }
@@ -473,16 +419,6 @@ where
     }
 }
 
-impl ErrorFormat for ResponseValue<ByteStream> {
-    fn fmt_info(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "status: {}; headers: {:?}; value: <stream>",
-            self.status, self.headers,
-        )
-    }
-}
-
 impl<E> std::fmt::Debug for Error<E>
 where
     ResponseValue<E>: ErrorFormat,
@@ -527,21 +463,72 @@ pub fn encode_path(pc: &str) -> String {
 }
 
 #[doc(hidden)]
-pub trait RequestBuilderExt<E> {
-    fn form_urlencoded<T: Serialize + ?Sized>(self, body: &T) -> Result<RequestBuilder, Error<E>>;
+pub trait RequestBuilderQuery {
+    fn query<T: Serialize + ?Sized>(self, query: &T) -> Self;
 }
 
-impl<E> RequestBuilderExt<E> for RequestBuilder {
-    fn form_urlencoded<T: Serialize + ?Sized>(self, body: &T) -> Result<Self, Error<E>> {
-        Ok(self
-            .header(
-                reqwest::header::CONTENT_TYPE,
-                reqwest::header::HeaderValue::from_static("application/x-www-form-urlencoded"),
-            )
-            .body(
-                serde_urlencoded::to_string(body)
-                    .map_err(|_| Error::InvalidRequest("failed to serialize body".to_string()))?,
-            ))
+#[doc(hidden)]
+pub trait RequestBuilderExt<E> {
+    fn form_urlencoded<T: Serialize + ?Sized>(
+        self,
+        body: &T,
+    ) -> Result<http::request::Request<wstd::http::body::BoundedBody<Vec<u8>>>, Error<E>>;
+}
+
+impl RequestBuilderQuery for http::request::Builder {
+    fn query<T: Serialize + ?Sized>(mut self, query: &T) -> Self {
+        if let Some(current_uri) = self.uri_ref() {
+            let current_query = current_uri.query().unwrap_or("");
+            let mut pairs: Vec<(String, String)> =
+                serde_urlencoded::from_str(current_query).unwrap_or_default();
+
+            let new_pairs_str = serde_urlencoded::to_string(query).unwrap_or_default();
+
+            if !new_pairs_str.is_empty() {
+                let new_pairs: Vec<(String, String)> =
+                    serde_urlencoded::from_str(&new_pairs_str).unwrap_or_default();
+                pairs.extend(new_pairs);
+            }
+
+            let query_string = serde_urlencoded::to_string(&pairs).unwrap_or_default();
+            let mut builder = http::Uri::builder();
+
+            if let Some(scheme) = current_uri.scheme() {
+                builder = builder.scheme(scheme.clone());
+            }
+            if let Some(authority) = current_uri.authority() {
+                builder = builder.authority(authority.clone());
+            }
+
+            let path_and_query = if query_string.is_empty() {
+                current_uri.path().to_string()
+            } else {
+                format!("{}?{}", current_uri.path(), query_string)
+            };
+
+            if let Ok(new_uri) = builder.path_and_query(path_and_query).build() {
+                self = self.uri(new_uri);
+            }
+        }
+        self
+    }
+}
+
+impl<E> RequestBuilderExt<E> for http::request::Builder {
+    fn form_urlencoded<T: Serialize + ?Sized>(
+        self,
+        body: &T,
+    ) -> Result<http::request::Request<wstd::http::body::BoundedBody<Vec<u8>>>, Error<E>> {
+        self.header(
+            http::header::CONTENT_TYPE,
+            http::header::HeaderValue::from_static("application/x-www-form-urlencoded"),
+        )
+        .body(
+            serde_urlencoded::to_string(body)
+                .map_err(|_| Error::InvalidRequest("failed to serialize body".to_string()))?
+                .into_body(),
+        )
+        .map_err(|err| Error::InvalidRequest(err.to_string()))
     }
 }
 

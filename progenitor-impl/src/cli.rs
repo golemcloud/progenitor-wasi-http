@@ -233,8 +233,7 @@ impl Generator {
                             }
                         }
                     }
-                    crate::method::OperationResponseKind::Raw
-                    | crate::method::OperationResponseKind::Upgrade => {
+                    crate::method::OperationResponseKind::Raw => {
                         quote! {
                             {
                                 todo!()
@@ -253,8 +252,7 @@ impl Generator {
                             }
                         }
                     }
-                    crate::method::OperationResponseKind::Raw
-                    | crate::method::OperationResponseKind::Upgrade => {
+                    crate::method::OperationResponseKind::Raw => {
                         quote! {
                             {
                                 todo!()
@@ -281,7 +279,6 @@ impl Generator {
                     }
                     crate::method::OperationResponseKind::None => quote! { () },
                     crate::method::OperationResponseKind::Raw => todo!(),
-                    crate::method::OperationResponseKind::Upgrade => todo!(),
                 };
                 let error_output = match error_kind {
                     crate::method::OperationResponseKind::Type(_)
@@ -293,8 +290,7 @@ impl Generator {
                             }
                         }
                     }
-                    crate::method::OperationResponseKind::Raw
-                    | crate::method::OperationResponseKind::Upgrade => {
+                    crate::method::OperationResponseKind::Raw => {
                         quote! {
                             {
                                 todo!()

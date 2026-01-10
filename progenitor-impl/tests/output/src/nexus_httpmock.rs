@@ -4402,12 +4402,13 @@ pub mod operations {
             self.0
         }
 
-        pub fn default_response(self, status: u16) -> Self {
-            Self(self.0.status(status))
-        }
-
-        pub fn switching_protocols(self) -> Self {
-            Self(self.0.status(101u16))
+        pub fn default_response(self, status: u16, value: ::serde_json::Value) -> Self {
+            Self(
+                self.0
+                    .status(status)
+                    .header("content-type", "application/json")
+                    .json_body(value),
+            )
         }
     }
 
@@ -12925,12 +12926,13 @@ pub mod operations {
             self.0
         }
 
-        pub fn default_response(self, status: u16) -> Self {
-            Self(self.0.status(status))
-        }
-
-        pub fn switching_protocols(self) -> Self {
-            Self(self.0.status(101u16))
+        pub fn default_response(self, status: u16, value: ::serde_json::Value) -> Self {
+            Self(
+                self.0
+                    .status(status)
+                    .header("content-type", "application/json")
+                    .json_body(value),
+            )
         }
     }
 

@@ -18,8 +18,8 @@ fn test_error() {
     };
     let e = progenitor_client::Error::ErrorResponse(progenitor_client::ResponseValue::new(
         mine,
-        reqwest::StatusCode::FORBIDDEN,
-        reqwest::header::HeaderMap::default(),
+        wstd::http::StatusCode::FORBIDDEN,
+        wstd::http::HeaderMap::default(),
     ));
 
     (Err(e) as Result<(), progenitor_client::Error<MyErr>>).unwrap();

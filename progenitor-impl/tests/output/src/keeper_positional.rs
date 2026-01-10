@@ -1,7 +1,9 @@
 #[allow(unused_imports)]
-use progenitor_client::{encode_path, ClientHooks, OperationInfo, RequestBuilderExt};
+use progenitor_client::{
+    encode_path, ClientHooks, OperationInfo, RequestBuilderExt, RequestBuilderQuery,
+};
 #[allow(unused_imports)]
-pub use progenitor_client::{ByteStream, ClientInfo, Error, ResponseValue};
+pub use progenitor_client::{ClientInfo, Error, ResponseValue};
 /// Types used as operation parameters and responses.
 #[allow(clippy::all)]
 pub mod types {
@@ -443,7 +445,7 @@ pub mod types {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 ///Client for Keeper API
 ///
 ///report execution of cron jobs through a mechanism other than mail
@@ -451,35 +453,34 @@ pub mod types {
 ///Version: 1.0
 pub struct Client {
     pub(crate) baseurl: String,
-    pub(crate) client: reqwest::Client,
+    pub(crate) client: wstd::http::Client,
 }
 
 impl Client {
     /// Create a new client.
     ///
     /// `baseurl` is the base URL provided to the internal
-    /// `reqwest::Client`, and should include a scheme and hostname,
+    /// `wstd::http::Client`, and should include a scheme and hostname,
     /// as well as port and a path stem if applicable.
     pub fn new(baseurl: &str) -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
         let client = {
             let dur = ::std::time::Duration::from_secs(15u64);
-            reqwest::ClientBuilder::new()
-                .connect_timeout(dur)
-                .timeout(dur)
+            let mut client = wstd::http::Client::new();
+            client.set_connect_timeout(dur);
+            client.set_first_byte_timeout(dur);
+            client.set_between_bytes_timeout(dur);
+            client
         };
-        #[cfg(target_arch = "wasm32")]
-        let client = reqwest::ClientBuilder::new();
-        Self::new_with_client(baseurl, client.build().unwrap())
+        Self::new_with_client(baseurl, client)
     }
 
-    /// Construct a new client with an existing `reqwest::Client`,
+    /// Construct a new client with an existing `wstd::http::Client`,
     /// allowing more control over its configuration.
     ///
     /// `baseurl` is the base URL provided to the internal
-    /// `reqwest::Client`, and should include a scheme and hostname,
+    /// `wstd::http::Client`, and should include a scheme and hostname,
     /// as well as port and a path stem if applicable.
-    pub fn new_with_client(baseurl: &str, client: reqwest::Client) -> Self {
+    pub fn new_with_client(baseurl: &str, client: wstd::http::Client) -> Self {
         Self {
             baseurl: baseurl.to_string(),
             client,
@@ -496,7 +497,7 @@ impl ClientInfo<()> for Client {
         self.baseurl.as_str()
     }
 
-    fn client(&self) -> &reqwest::Client {
+    fn client(&self) -> &wstd::http::Client {
         &self.client
     }
 
@@ -518,20 +519,23 @@ impl Client {
         authorization: &'a str,
         body: &'a types::EnrolBody,
     ) -> Result<ResponseValue<()>, Error<()>> {
+        #[allow(unused_imports)]
+        use wstd::http::request::JsonRequest;
+        #[allow(unused_imports)]
+        use wstd::http::IntoBody;
         let url = format!("{}/enrol", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(2usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        header_map.append("Authorization", authorization.to_string().try_into()?);
         #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .json(&body)
-            .headers(header_map)
-            .build()?;
+        let mut builder = ::wstd::http::Request::post(url);
+        {
+            let header_map = builder.headers_mut().unwrap();
+            header_map.append(
+                ::http::header::HeaderName::from_static("api-version"),
+                ::http::header::HeaderValue::from_static(Self::api_version()),
+            );
+            header_map.append("Authorization", authorization.to_string().try_into()?);
+        }
+
+        let mut request = builder.json(&body)?;
         let info = OperationInfo {
             operation_id: "enrol",
         };
@@ -553,23 +557,26 @@ impl Client {
         &'a self,
         authorization: &'a str,
     ) -> Result<ResponseValue<types::GlobalJobsResult>, Error<()>> {
+        #[allow(unused_imports)]
+        use wstd::http::request::JsonRequest;
+        #[allow(unused_imports)]
+        use wstd::http::IntoBody;
         let url = format!("{}/global/jobs", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(2usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        header_map.append("Authorization", authorization.to_string().try_into()?);
         #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
+        let mut builder = ::wstd::http::Request::get(url).header(
+            ::http::header::ACCEPT,
+            ::http::header::HeaderValue::from_static("application/json"),
+        );
+        {
+            let header_map = builder.headers_mut().unwrap();
+            header_map.append(
+                ::http::header::HeaderName::from_static("api-version"),
+                ::http::header::HeaderValue::from_static(Self::api_version()),
+            );
+            header_map.append("Authorization", authorization.to_string().try_into()?);
+        }
+
+        let mut request = builder.body(::wstd::io::empty())?;
         let info = OperationInfo {
             operation_id: "global_jobs",
         };
@@ -591,23 +598,26 @@ impl Client {
         &'a self,
         authorization: &'a str,
     ) -> Result<ResponseValue<types::PingResult>, Error<()>> {
+        #[allow(unused_imports)]
+        use wstd::http::request::JsonRequest;
+        #[allow(unused_imports)]
+        use wstd::http::IntoBody;
         let url = format!("{}/ping", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(2usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        header_map.append("Authorization", authorization.to_string().try_into()?);
         #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
+        let mut builder = ::wstd::http::Request::get(url).header(
+            ::http::header::ACCEPT,
+            ::http::header::HeaderValue::from_static("application/json"),
+        );
+        {
+            let header_map = builder.headers_mut().unwrap();
+            header_map.append(
+                ::http::header::HeaderName::from_static("api-version"),
+                ::http::header::HeaderValue::from_static(Self::api_version()),
+            );
+            header_map.append("Authorization", authorization.to_string().try_into()?);
+        }
+
+        let mut request = builder.body(::wstd::io::empty())?;
         let info = OperationInfo {
             operation_id: "ping",
         };
@@ -631,24 +641,26 @@ impl Client {
         authorization: &'a str,
         body: &'a types::ReportFinishBody,
     ) -> Result<ResponseValue<types::ReportResult>, Error<()>> {
+        #[allow(unused_imports)]
+        use wstd::http::request::JsonRequest;
+        #[allow(unused_imports)]
+        use wstd::http::IntoBody;
         let url = format!("{}/report/finish", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(2usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        header_map.append("Authorization", authorization.to_string().try_into()?);
         #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
+        let mut builder = ::wstd::http::Request::post(url).header(
+            ::http::header::ACCEPT,
+            ::http::header::HeaderValue::from_static("application/json"),
+        );
+        {
+            let header_map = builder.headers_mut().unwrap();
+            header_map.append(
+                ::http::header::HeaderName::from_static("api-version"),
+                ::http::header::HeaderValue::from_static(Self::api_version()),
+            );
+            header_map.append("Authorization", authorization.to_string().try_into()?);
+        }
+
+        let mut request = builder.json(&body)?;
         let info = OperationInfo {
             operation_id: "report_finish",
         };
@@ -672,24 +684,26 @@ impl Client {
         authorization: &'a str,
         body: &'a types::ReportOutputBody,
     ) -> Result<ResponseValue<types::ReportResult>, Error<()>> {
+        #[allow(unused_imports)]
+        use wstd::http::request::JsonRequest;
+        #[allow(unused_imports)]
+        use wstd::http::IntoBody;
         let url = format!("{}/report/output", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(2usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        header_map.append("Authorization", authorization.to_string().try_into()?);
         #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
+        let mut builder = ::wstd::http::Request::post(url).header(
+            ::http::header::ACCEPT,
+            ::http::header::HeaderValue::from_static("application/json"),
+        );
+        {
+            let header_map = builder.headers_mut().unwrap();
+            header_map.append(
+                ::http::header::HeaderName::from_static("api-version"),
+                ::http::header::HeaderValue::from_static(Self::api_version()),
+            );
+            header_map.append("Authorization", authorization.to_string().try_into()?);
+        }
+
+        let mut request = builder.json(&body)?;
         let info = OperationInfo {
             operation_id: "report_output",
         };
@@ -713,24 +727,26 @@ impl Client {
         authorization: &'a str,
         body: &'a types::ReportStartBody,
     ) -> Result<ResponseValue<types::ReportResult>, Error<()>> {
+        #[allow(unused_imports)]
+        use wstd::http::request::JsonRequest;
+        #[allow(unused_imports)]
+        use wstd::http::IntoBody;
         let url = format!("{}/report/start", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(2usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        header_map.append("Authorization", authorization.to_string().try_into()?);
         #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .json(&body)
-            .headers(header_map)
-            .build()?;
+        let mut builder = ::wstd::http::Request::post(url).header(
+            ::http::header::ACCEPT,
+            ::http::header::HeaderValue::from_static("application/json"),
+        );
+        {
+            let header_map = builder.headers_mut().unwrap();
+            header_map.append(
+                ::http::header::HeaderName::from_static("api-version"),
+                ::http::header::HeaderValue::from_static(Self::api_version()),
+            );
+            header_map.append("Authorization", authorization.to_string().try_into()?);
+        }
+
+        let mut request = builder.json(&body)?;
         let info = OperationInfo {
             operation_id: "report_start",
         };

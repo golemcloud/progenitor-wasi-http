@@ -6,12 +6,13 @@ edition = "2021"
 
 [dependencies]
 chrono = { version = "0.4", features = ["serde"] }
+http = "1.4.0"
 progenitor-client = { path = "../progenitor-client" }
-reqwest = { version = "0.12.26", features = ["json", "stream"] }
 base64 = "0.22"
 rand = "0.9"
 serde = { version = "1.0", features = ["derive"] }
 uuid = { version = "1.19", features = ["serde", "v4"] }
+wstd = "=0.5.4"
 
 [build-dependencies]
 prettyplease = "0.2.37"

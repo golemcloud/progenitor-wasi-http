@@ -72,14 +72,14 @@ mod token_utils;
 /// The optional `pre_hook` is either a closure (that must be within
 /// parentheses: `(fn |[inner,] request| { .. })`) or a path to a function. The
 /// closure or function must take one or two parameters: the inner type (if one
-/// is specified) and a `&reqwest::Request`. This allows clients to examine
+/// is specified) and a `&http::Request`. This allows clients to examine
 /// requests before they're sent to the server, for example to log them. The
 /// optional `pre_hook_async` is the `async` variant of the same.
 ///
 /// The optional `post_hook` is either a closure (that must be within
 /// parentheses: `(fn |[inner,] result| { .. })`) or a path to a function. The
 /// closure or function must take one or two parameters: the inner type (if one
-/// is specified) and a `&Result<reqwest::Response, reqwest::Error>`. This
+/// is specified) and a `&Result<http::Response, http::Error>`. This
 /// allows clients to examine responses, for example to log them. The optional
 /// `post_hook_async` is the `async` variant of the same.
 ///
